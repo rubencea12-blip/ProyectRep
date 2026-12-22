@@ -61,6 +61,7 @@ a.btn { text-decoration: none; color: var(--text); }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
 .card.click { cursor: pointer; }
 .card.click:hover { border-color: var(--line-2); }
+.prog { display: grid; gap: 6px; } .prog .bar { height: 10px; border-radius: 99px; background: var(--surface-2); overflow: hidden; } .prog .bar i { display: block; height: 100%; background: var(--ok-btn); border-radius: 99px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .stat { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 10px 9px; min-width: 0; }
 .stat small { color: var(--muted); display: block; }
@@ -186,14 +187,14 @@ const ic = n => { const s = document.createElementNS("http://www.w3.org/2000/svg
 const B = (label, icon, cls, onclick, extra) => el("button", Object.assign({ type: "button", class: "btn " + (cls || ""), onclick }, extra || {}), icon ? ic(icon) : null, label ? el("span", { text: label }) : null);
 
 /* ---------- Datos ---------- */
-let DB = { jornadas: [], clientes: [], lastBackup: 0, demo: false, ultimoMedio: "Efectivo", resumenTel: "" };
+let DB = { jornadas: [], clientes: [], lastBackup: 0, demo: false, ultimoMedio: "Efectivo", resumenTel: "", lista: [] };
 let storageOK = true, saveT = 0;
 function load() {
   try {
     const raw = localStorage.getItem(KEY); if (!raw) return false;
     const d = JSON.parse(raw);
     DB.jornadas = (Array.isArray(d.jornadas) ? d.jornadas : []).map(normJ);
-    DB.lastBackup = Number(d.lastBackup) || 0; DB.demo = !!d.demo; DB.resumenTel = S(d.resumenTel); DB.ultimoMedio = MEDIOS.includes(d.ultimoMedio) ? d.ultimoMedio : "Efectivo"; DB.clientes = (Array.isArray(d.clientes) ? d.clientes : []).map(normCli).filter(c => c.nombre); return true;
+    DB.lastBackup = Number(d.lastBackup) || 0; DB.demo = !!d.demo; DB.resumenTel = S(d.resumenTel); DB.lista = (Array.isArray(d.lista) ? d.lista : []).map(x => S(x).trim()).filter(Boolean); DB.ultimoMedio = MEDIOS.includes(d.ultimoMedio) ? d.ultimoMedio : "Efectivo"; DB.clientes = (Array.isArray(d.clientes) ? d.clientes : []).map(normCli).filter(c => c.nombre); return true;
   } catch (e) { storageOK = false; return false; }
 }
 const normPago = p => ({ id: S(p && p.id) || uid(), monto: r2(p && p.monto), medio: MEDIOS.includes(p && p.medio) ? p.medio : "Efectivo", fecha: /^\d{4}-\d{2}-\d{2}$/.test(S(p && p.fecha)) ? p.fecha : todayISO() });
@@ -416,7 +417,9 @@ function nuevaJornada() {
       if (!f.value) { say("Elegí el día."); return; }
       const ex = DB.jornadas.find(j => j.fecha === f.value && !j.demo);
       closeModal(); if (ex) { say("Ya había una jornada ese día. La abrí."); go("jornada", ex.id); return; }
-      const j = normJ({ fecha: f.value, ruta: ruta.value.trim() }); DB.jornadas.push(j); saveNow(); go("jornada", j.id); modalLista(j); }))));
+      const j = normJ({ fecha: f.value, ruta: ruta.value.trim() }); DB.jornadas.push(j);
+      if (DB.lista.length) { DB.lista.forEach(n => { ensureCli(n); j.entregas.push(normE({ cliente: n, pagado: false })); }); saveNow(); go("jornada", j.id); say("Cargué tus " + DB.lista.length + " comercios. Quitá los que no visites."); }
+      else { saveNow(); go("jornada", j.id); modalLista(j); } }))));
 }
 function borrarDemo() {
   ask("¿Borrar los datos de ejemplo? Tus datos reales no se tocan.", "Borrar", true).then(ok => { if (!ok) return;
@@ -429,10 +432,12 @@ function vJornada(app, j) {
     B("Cargar lista", "list", "sm", () => modalLista(j)), B("", "trash", "sm icon danger", () => borrarJornada(j), { "aria-label": "Borrar jornada", title: "Borrar jornada" })));
   app.append(el("div", { class: "card" }, el("b", { text: fmtDateLong(j.fecha) }), el("div", { class: "muted small", text: "Bariloche → Villa La Angostura" })));
   if (j.entregas.length) app.append(el("div", { class: "row" }, B("Repetir en otros días", "copy", "sm", () => modalRepetir(j)), B("Resumen por WhatsApp", "chat", "sm", () => enviarResumen(j))));
-  app.append(el("div", { class: "grid3" },
+  if (t.importe > 0) app.append(el("div", { class: "grid3" },
     el("div", { class: "stat" }, el("small", { text: "Entregado" }), el("b", { text: money(t.importe) })),
     el("div", { class: "stat good" }, el("small", { text: "Pagaron" }), el("b", { text: money(Math.max(0, r2(t.importe - t.debeJ))) })),
     el("div", { class: "stat" + (t.debeJ > 0 ? " bad" : "") }, el("small", { text: "Sin pagar" }), el("b", { text: money(t.debeJ) }))));
+  if (j.entregas.length) app.append(el("div", { class: "card prog" }, el("div", { class: "row" }, el("b", { text: t.pagaron + " de " + j.entregas.length + (t.pagaron === 1 && j.entregas.length === 1 ? " pagó" : " pagaron"), style: "flex:1" }), el("span", { class: "muted small", text: t.deben ? "faltan " + t.deben : "completo" })),
+    el("div", { class: "bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(j.entregas.length), "aria-valuenow": String(t.pagaron), "aria-label": "Avance de cobros" }, el("i", { style: "width:" + Math.round(100 * t.pagaron / j.entregas.length) + "%" }))));
   const chips = el("div", { class: "chips", role: "group", "aria-label": "Filtro" });
   [["todos", "Todos (" + j.entregas.length + ")"], ["debe", "Sin pagar (" + t.deben + ")"], ["pagado", "Pagaron (" + t.pagaron + ")"]].forEach(([k, l]) =>
     chips.append(el("button", { type: "button", class: "chip", "aria-pressed": String(filtro === k), onclick: () => { filtro = k; render(); } }, l)));
@@ -444,7 +449,7 @@ function vJornada(app, j) {
     B("Escribirle", "chat", "sm", ev => { ev.stopPropagation(); escribirle(j, e); }, { "aria-label": "Escribirle por WhatsApp a " + (e.cliente || "el cliente") }));
   function drawList() {
     box.replaceChildren(); const q = norm(busca);
-    const es = j.entregas.slice().filter(e => (filtro === "todos" || (filtro === "pagado" ? estado(e) === "pagado" : estado(e) !== "pagado")) && (!q || norm(e.cliente + " " + e.detalle).includes(q)));
+    const es = j.entregas.map((e, i) => [e, i]).sort((a, b) => (a[0].pagado - b[0].pagado) || (a[1] - b[1])).map(x => x[0]).filter(e => (filtro === "todos" || (filtro === "pagado" ? estado(e) === "pagado" : estado(e) !== "pagado")) && (!q || norm(e.cliente + " " + e.detalle).includes(q)));
     if (!es.length) { box.append(el("div", { class: "card empty", text: j.entregas.length ? "No hay entregas con ese filtro." : "Todavía no cargaste comercios. Tocá «Cargar lista» para anotar varios juntos, o «Nueva entrega»." })); return; }
     es.forEach(e => { const s = estado(e);
       box.append(el("div", { class: "card click", role: "button", tabindex: "0", onclick: () => detalleEntrega(j, e), onkeydown: ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); detalleEntrega(j, e); } } },
@@ -456,6 +461,15 @@ function vJornada(app, j) {
   }
   drawList();
   document.body.append(B("Nueva entrega", "plus", "primary fab", () => formEntrega(j, null)));
+}
+function modalFija() {
+  const ta = el("textarea", { rows: "10", placeholder: "Kiosco Los Pinos\nAlmacén El Sol\nHotel Mirador", "aria-label": "Mis comercios fijos, uno por línea" }); ta.value = DB.lista.join("\n");
+  const limpiar = l => l.replace(/^[\s\-•*·]+/, "").replace(/^\d+[.)]\s+/, "").trim();
+  openModal(el("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": "Mi lista fija" }, el("h3", { text: "Mi lista fija de comercios" }),
+    el("p", { class: "muted", style: "margin:0", text: "Un comercio por línea, en el orden en que los visitás. Podés pegar una lista." }), ta,
+    el("div", { class: "row end" }, B("Cancelar", null, "", closeModal), B("Guardar", null, "primary", () => {
+      const seen = new Set(); DB.lista = ta.value.split(/\r?\n/).map(limpiar).filter(n => n && !seen.has(norm(n)) && seen.add(norm(n)));
+      saveNow(); closeModal(); render(); say(DB.lista.length ? "Lista fija guardada: " + DB.lista.length + " comercios." : "Lista fija vacía."); }))));
 }
 function escribirle(j, e) {
   const c = findCli(e.cliente), n = S(e.cliente).trim() || "";
@@ -484,6 +498,8 @@ function modalLista(j) {
   const limpiar = l => l.replace(/^[\s\-•*·]+/, "").replace(/^\d+[.)]\s+/, "").trim();
   openModal(el("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": "Lista de comercios" }, el("h3", { text: "Lista de comercios" }),
     el("p", { class: "muted", style: "margin:0", text: "Escribí un comercio por línea (también podés pegar una lista). Quedan en «Sin pagar», y cuando repartas solo tocás «Pagó» en los que te pagan." }), ta,
+    DB.lista.length ? B("Usar mi lista fija (" + DB.lista.length + ")", "list", "sm", () => { ta.value = DB.lista.join("\n"); }) : null,
+    B("Guardar esta lista como mi lista fija", "check", "sm", () => { const seen = new Set(), ns = ta.value.split(/\r?\n/).map(limpiar).filter(n => n && !seen.has(norm(n)) && seen.add(norm(n))); if (!ns.length) { say("Escribí al menos un comercio."); return; } DB.lista = ns; saveNow(); say("Lista fija guardada: " + ns.length + " comercios."); }),
     prev ? B("Traer los comercios del " + fmtShort(prev.fecha), "list", "sm", () => { const seen = new Set(); ta.value = prev.entregas.map(e => e.cliente.trim()).filter(n => n && !seen.has(norm(n)) && seen.add(norm(n))).join("\n"); }) : null,
     el("div", { class: "row end" }, B("Cancelar", null, "", closeModal), B("Agregar a la jornada", null, "primary", () => {
       const have = new Set(j.entregas.map(e => norm(e.cliente))); let add = 0, skip = 0;
@@ -593,6 +609,9 @@ function vMas(app) {
     el("p", { class: "muted small", style: "margin:0", text: "Tus datos se guardan solo en este celular. Si cambiás de celular o borrás los datos del navegador, se pierden. Por eso conviene bajar un respaldo cada tanto (con las fotos incluidas) y guardarlo en WhatsApp, mail o Drive." }),
     el("div", { class: "row" }, B("Guardar o enviar respaldo", "down", "primary", exportBackup), B("Cargar respaldo", "up", "", () => $("#fileBackup").click())),
     el("div", { class: "muted small", text: DB.lastBackup ? "Último respaldo: " + new Date(DB.lastBackup).toLocaleString("es-AR") : "Todavía no hiciste ningún respaldo." })));
+  app.append(el("div", { class: "card", style: "display:grid;gap:10px" }, el("b", { text: "Mi lista fija de comercios" }),
+    el("p", { class: "muted small", style: "margin:0", text: DB.lista.length ? "Tenés " + DB.lista.length + " comercios guardados. Cada jornada nueva arranca con todos ellos y vos quitás los que no visitás." : "Guardá acá los comercios que visitás siempre. Cada jornada nueva se arma sola con esa lista." }),
+    B(DB.lista.length ? "Editar mi lista fija" : "Cargar mi lista fija", "edit", "primary", modalFija)));
   const tel = el("input", { type: "tel", inputmode: "tel", placeholder: "Ej: 294 4123456", "aria-label": "Número para el resumen por WhatsApp" }); tel.value = DB.resumenTel;
   tel.addEventListener("input", () => { DB.resumenTel = tel.value; save(); });
   app.append(el("div", { class: "card", style: "display:grid;gap:10px" }, el("b", { text: "Resumen por WhatsApp" }),
@@ -605,7 +624,7 @@ function vMas(app) {
 }
 async function exportBackup() {
   const images = {}; usedImgs().forEach(id => { if (IMG.has(id)) images[id] = IMG.get(id); });
-  const name = "respaldo-cobranzas-" + todayISO() + ".json", blob = new Blob([JSON.stringify({ app: "cobranzas", v: 1, at: Date.now(), jornadas: DB.jornadas.filter(j => !j.demo), clientes: DB.clientes, resumenTel: DB.resumenTel, images })], { type: "application/json" });
+  const name = "respaldo-cobranzas-" + todayISO() + ".json", blob = new Blob([JSON.stringify({ app: "cobranzas", v: 1, at: Date.now(), jornadas: DB.jornadas.filter(j => !j.demo), clientes: DB.clientes, resumenTel: DB.resumenTel, lista: DB.lista, images })], { type: "application/json" });
   let msg = "Respaldo descargado. Guardalo en un lugar seguro.";
   try {
     const f = new File([blob], name, { type: "application/json" });
@@ -622,6 +641,7 @@ $("#fileBackup").addEventListener("change", async ev => {
     for (const [id, data] of Object.entries(d.images || {})) if (typeof data === "string" && data.startsWith("data:image/") && !IMG.has(id)) await putImg(id, data);
     d.jornadas.map(normJ).forEach(j => { const ex = DB.jornadas.find(x => x.id === j.id); if (ex) { ex.fecha = j.fecha; ex.ruta = j.ruta; ex.entregas = j.entregas; upd++; } else { DB.jornadas.push(j); add++; } });
     if (!DB.resumenTel && S(d.resumenTel)) DB.resumenTel = S(d.resumenTel);
+    if (!DB.lista.length && Array.isArray(d.lista)) DB.lista = d.lista.map(x => S(x).trim()).filter(Boolean);
     (Array.isArray(d.clientes) ? d.clientes : []).map(normCli).filter(c => c.nombre && !findCli(c.nombre)).forEach(c => DB.clientes.push(c));
     saveNow(); go("home"); say("Respaldo cargado: " + add + " jornadas nuevas, " + upd + " actualizadas.");
   } catch (e) { say("Ese archivo no es un respaldo de esta app."); }
@@ -650,7 +670,9 @@ function demoData() {
 (async function init() {
   const had = load(); await imgsInit();
   if (!had && storageOK && !localStorage.getItem(KEY)) { DB.jornadas = demoData(); DB.demo = true; saveNow(); }
-  gcImgs(); render();
+  gcImgs();
+  const hoy = DB.jornadas.find(j => j.fecha === todayISO()); if (hoy) { view = "jornada"; curJ = hoy.id; }
+  render();
   window.addEventListener("pagehide", saveNow);
   if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {});
 })();
