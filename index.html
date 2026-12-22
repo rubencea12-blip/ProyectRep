@@ -397,6 +397,7 @@ function vHome(app) {
   if (!storageOK) app.append(el("div", { class: "banner", text: "Este navegador no deja guardar datos (modo privado o sin espacio). Lo que cargues se puede perder." }));
   const old = DB.lastBackup ? (Date.now() - DB.lastBackup) / 864e5 : 99;
   if (DB.jornadas.some(j => !j.demo) && old > 7) app.append(el("div", { class: "banner", text: DB.lastBackup ? "Hace más de una semana que no hacés un respaldo. " : "Todavía no hiciste ningún respaldo. " }, B("Hacer respaldo", "down", "sm", exportBackup, { style: "margin-left:6px" })));
+  if (!DB.jornadas.some(j => j.fecha === todayISO())) app.append(B("Empezar la jornada de hoy", "plus", "primary", empezarHoy, { style: "width:100%" }));
   app.append(el("div", { class: "row" }, el("h2", { text: "Mis jornadas", style: "flex:1" }), B("Nueva jornada", "plus", "primary", nuevaJornada)));
   const js = DB.jornadas.slice().sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0);
   if (!js.length) { app.append(el("div", { class: "card empty" }, el("p", { text: "Todavía no hay jornadas." }), el("p", { class: "small", text: "Cada día de reparto es una jornada. Ahí anotás a quién le entregaste y si te pagó." }))); return; }
@@ -407,6 +408,11 @@ function vHome(app) {
         el("div", { class: "muted small", text: t.entregas + (t.entregas === 1 ? " entrega" : " entregas") + (t.debeJ > 0 ? " · sin pagar " + money(t.debeJ) : "") }))));
   });
   app.append(list);
+}
+function empezarHoy() {
+  const j = normJ({ fecha: todayISO(), ruta: "Villa La Angostura" }); DB.jornadas.push(j);
+  if (DB.lista.length) { DB.lista.forEach(n => { ensureCli(n); j.entregas.push(normE({ cliente: n, pagado: false })); }); saveNow(); go("jornada", j.id); say("Cargué tus " + DB.lista.length + " comercios. Quitá los que no visites."); }
+  else { saveNow(); go("jornada", j.id); modalLista(j); }
 }
 function nuevaJornada() {
   const f = el("input", { type: "date" }); f.value = todayISO();
