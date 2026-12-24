@@ -187,14 +187,14 @@ const ic = n => { const s = document.createElementNS("http://www.w3.org/2000/svg
 const B = (label, icon, cls, onclick, extra) => el("button", Object.assign({ type: "button", class: "btn " + (cls || ""), onclick }, extra || {}), icon ? ic(icon) : null, label ? el("span", { text: label }) : null);
 
 /* ---------- Datos ---------- */
-let DB = { jornadas: [], clientes: [], lastBackup: 0, demo: false, ultimoMedio: "Efectivo", resumenTel: "", lista: [] };
+let DB = { jornadas: [], clientes: [], lastBackup: 0, demo: false, ultimoMedio: "Efectivo", resumenTel: "", lista: [], dias: [2, 4, 5] };
 let storageOK = true, saveT = 0;
 function load() {
   try {
     const raw = localStorage.getItem(KEY); if (!raw) return false;
     const d = JSON.parse(raw);
     DB.jornadas = (Array.isArray(d.jornadas) ? d.jornadas : []).map(normJ);
-    DB.lastBackup = Number(d.lastBackup) || 0; DB.demo = !!d.demo; DB.resumenTel = S(d.resumenTel); DB.lista = (Array.isArray(d.lista) ? d.lista : []).map(x => S(x).trim()).filter(Boolean); DB.ultimoMedio = MEDIOS.includes(d.ultimoMedio) ? d.ultimoMedio : "Efectivo"; DB.clientes = (Array.isArray(d.clientes) ? d.clientes : []).map(normCli).filter(c => c.nombre); return true;
+    DB.lastBackup = Number(d.lastBackup) || 0; DB.demo = !!d.demo; DB.resumenTel = S(d.resumenTel); DB.lista = (Array.isArray(d.lista) ? d.lista : []).map(x => S(x).trim()).filter(Boolean); if (Array.isArray(d.dias)) DB.dias = d.dias.map(Number).filter(n => n >= 0 && n <= 6); DB.ultimoMedio = MEDIOS.includes(d.ultimoMedio) ? d.ultimoMedio : "Efectivo"; DB.clientes = (Array.isArray(d.clientes) ? d.clientes : []).map(normCli).filter(c => c.nombre); return true;
   } catch (e) { storageOK = false; return false; }
 }
 const normPago = p => ({ id: S(p && p.id) || uid(), monto: r2(p && p.monto), medio: MEDIOS.includes(p && p.medio) ? p.medio : "Efectivo", fecha: /^\d{4}-\d{2}-\d{2}$/.test(S(p && p.fecha)) ? p.fecha : todayISO() });
@@ -397,7 +397,8 @@ function vHome(app) {
   if (!storageOK) app.append(el("div", { class: "banner", text: "Este navegador no deja guardar datos (modo privado o sin espacio). Lo que cargues se puede perder." }));
   const old = DB.lastBackup ? (Date.now() - DB.lastBackup) / 864e5 : 99;
   if (DB.jornadas.some(j => !j.demo) && old > 7) app.append(el("div", { class: "banner", text: DB.lastBackup ? "Hace más de una semana que no hacés un respaldo. " : "Todavía no hiciste ningún respaldo. " }, B("Hacer respaldo", "down", "sm", exportBackup, { style: "margin-left:6px" })));
-  if (!DB.jornadas.some(j => j.fecha === todayISO())) app.append(B("Empezar la jornada de hoy", "plus", "primary", empezarHoy, { style: "width:100%" }));
+  { const obj = proxReparto(todayISO(), true);
+    if (!DB.jornadas.some(j => j.fecha === obj && !j.demo)) app.append(B(obj === todayISO() ? "Empezar la jornada de hoy" : "Preparar la jornada del " + fmtDate(obj), "plus", "primary", () => empezarJornada(obj), { style: "width:100%" })); }
   app.append(el("div", { class: "row" }, el("h2", { text: "Mis jornadas", style: "flex:1" }), B("Nueva jornada", "plus", "primary", nuevaJornada)));
   const js = DB.jornadas.slice().sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0);
   if (!js.length) { app.append(el("div", { class: "card empty" }, el("p", { text: "Todavía no hay jornadas." }), el("p", { class: "small", text: "Cada día de reparto es una jornada. Ahí anotás a quién le entregaste y si te pagó." }))); return; }
@@ -409,16 +410,16 @@ function vHome(app) {
   });
   app.append(list);
 }
-function empezarHoy() {
-  const j = normJ({ fecha: todayISO(), ruta: "Villa La Angostura" }); DB.jornadas.push(j);
+function empezarJornada(fecha) {
+  const j = normJ({ fecha, ruta: "Villa La Angostura" }); DB.jornadas.push(j);
   if (DB.lista.length) { DB.lista.forEach(n => { ensureCli(n); j.entregas.push(normE({ cliente: n, pagado: false })); }); saveNow(); go("jornada", j.id); say("Cargué tus " + DB.lista.length + " comercios. Quitá los que no visites."); }
   else { saveNow(); go("jornada", j.id); modalLista(j); }
 }
 function nuevaJornada() {
-  const f = el("input", { type: "date" }); f.value = todayISO();
+  const f = el("input", { type: "date" }); f.value = proxReparto(todayISO(), true);
   const ruta = { value: "Villa La Angostura" };
   openModal(el("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": "Nueva jornada" }, el("h3", { text: "Nueva jornada" }),
-    el("label", { class: "fld" }, el("span", { text: "Día del reparto (podés elegir mañana)" }), f),
+    el("label", { class: "fld" }, el("span", { text: "Día del reparto" }), f),
     el("div", { class: "row end" }, B("Cancelar", null, "", closeModal), B("Crear", null, "primary", () => {
       if (!f.value) { say("Elegí el día."); return; }
       const ex = DB.jornadas.find(j => j.fecha === f.value && !j.demo);
@@ -513,12 +514,14 @@ function modalLista(j) {
       if (!add && !skip) { say("Escribí al menos un comercio."); return; }
       saveNow(); closeModal(); render(); say(add + (add === 1 ? " comercio cargado" : " comercios cargados") + (skip ? " (" + skip + " ya estaban)" : "") + "."); }))));
 }
+const esReparto = iso => DB.dias.includes(dateObj(iso).getDay());
+function proxReparto(desde, incluir) { if (!DB.dias.length) return desde; let d = incluir ? desde : isoMas(desde, 1); for (let i = 0; i < 8 && !esReparto(d); i++) d = isoMas(d, 1); return d; }
 function isoMas(iso, n) { const d = dateObj(iso); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function modalRepetir(j) {
   const nombres = [], seen = new Set();
   j.entregas.forEach(e => { const n = S(e.cliente).trim(); if (n && !seen.has(norm(n))) { seen.add(norm(n)); nombres.push(n); } });
   if (!nombres.length) { say("Primero cargá comercios en esta jornada."); return; }
-  const dias = []; for (let i = 1; i <= 7; i++) dias.push(isoMas(j.fecha, i));
+  const dias = []; { let d = j.fecha; for (let i = 0; i < 6; i++) { d = proxReparto(d, false); if (dias.includes(d)) break; dias.push(d); } }
   const sel = new Set(), box = el("div", { class: "chips", role: "group", "aria-label": "Días a los que copiar" });
   const draw = () => { box.replaceChildren(); dias.forEach(d => box.append(el("button", { type: "button", class: "chip", "aria-pressed": String(sel.has(d)), onclick: () => { sel.has(d) ? sel.delete(d) : sel.add(d); draw(); } }, fmtDate(d)))); };
   draw();
@@ -618,6 +621,11 @@ function vMas(app) {
   app.append(el("div", { class: "card", style: "display:grid;gap:10px" }, el("b", { text: "Mi lista fija de comercios" }),
     el("p", { class: "muted small", style: "margin:0", text: DB.lista.length ? "Tenés " + DB.lista.length + " comercios guardados. Cada jornada nueva arranca con todos ellos y vos quitás los que no visitás." : "Guardá acá los comercios que visitás siempre. Cada jornada nueva se arma sola con esa lista." }),
     B(DB.lista.length ? "Editar mi lista fija" : "Cargar mi lista fija", "edit", "primary", modalFija)));
+  const dBox = el("div", { class: "chips", role: "group", "aria-label": "Días de reparto" });
+  const drawD = () => { dBox.replaceChildren(); [[1, "Lun"], [2, "Mar"], [3, "Mié"], [4, "Jue"], [5, "Vie"], [6, "Sáb"], [0, "Dom"]].forEach(([n, t]) => dBox.append(el("button", { type: "button", class: "chip", "aria-pressed": String(DB.dias.includes(n)), onclick: () => { DB.dias = DB.dias.includes(n) ? DB.dias.filter(x => x !== n) : DB.dias.concat(n); save(); drawD(); } }, t))); };
+  drawD();
+  app.append(el("div", { class: "card", style: "display:grid;gap:10px" }, el("b", { text: "Días de reparto" }),
+    el("p", { class: "muted small", style: "margin:0", text: "La app propone solo estos días al crear una jornada o copiar la lista." }), dBox));
   const tel = el("input", { type: "tel", inputmode: "tel", placeholder: "Ej: 294 4123456", "aria-label": "Número para el resumen por WhatsApp" }); tel.value = DB.resumenTel;
   tel.addEventListener("input", () => { DB.resumenTel = tel.value; save(); });
   app.append(el("div", { class: "card", style: "display:grid;gap:10px" }, el("b", { text: "Resumen por WhatsApp" }),
@@ -630,7 +638,7 @@ function vMas(app) {
 }
 async function exportBackup() {
   const images = {}; usedImgs().forEach(id => { if (IMG.has(id)) images[id] = IMG.get(id); });
-  const name = "respaldo-cobranzas-" + todayISO() + ".json", blob = new Blob([JSON.stringify({ app: "cobranzas", v: 1, at: Date.now(), jornadas: DB.jornadas.filter(j => !j.demo), clientes: DB.clientes, resumenTel: DB.resumenTel, lista: DB.lista, images })], { type: "application/json" });
+  const name = "respaldo-cobranzas-" + todayISO() + ".json", blob = new Blob([JSON.stringify({ app: "cobranzas", v: 1, at: Date.now(), jornadas: DB.jornadas.filter(j => !j.demo), clientes: DB.clientes, resumenTel: DB.resumenTel, lista: DB.lista, dias: DB.dias, images })], { type: "application/json" });
   let msg = "Respaldo descargado. Guardalo en un lugar seguro.";
   try {
     const f = new File([blob], name, { type: "application/json" });
